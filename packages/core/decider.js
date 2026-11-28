@@ -134,6 +134,9 @@ async function runIteration(choiceProvider, workingSet, record) {
   const { entry } = record;
   const choiceSet = await nextChoiceSet(choiceProvider, workingSet, entry.iteration);
   entry.set = choiceSet.name ?? entry.set;
+  // The set's own note for the trace, as a choice's `why` and a criterion's `detail` are: kept as given.
+  if (choiceSet.why !== undefined) entry.why = choiceSet.why;
+  if (choiceSet.detail !== undefined) entry.detail = choiceSet.detail;
   if (choiceSet.mode !== undefined) entry.mode = choiceSet.mode;
   let selected;
   try {

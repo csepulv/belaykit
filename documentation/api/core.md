@@ -93,8 +93,8 @@ provider; as the agent's provider, `null` ends the run `failed`.
 
 ```ts
 type ChoiceSet<State> =
-  | { name?: string; mode: 'first' | 'all'; choices: Choice<State, any>[] }
-  | { name?: string; mode: 'first_else_all' | 'first_then_all'; first: Choice<State, any>[]; all: Choice<State, any>[] };
+  | { name?: string; why?: string; detail?: unknown; mode: 'first' | 'all'; choices: Choice<State, any>[] }
+  | { name?: string; why?: string; detail?: unknown; mode: 'first_else_all' | 'first_then_all'; first: Choice<State, any>[]; all: Choice<State, any>[] };
 ```
 
 The choices for one iteration and how to select among them:
@@ -105,7 +105,9 @@ The choices for one iteration and how to select among them:
 - `first_then_all`: the first match in `first` and every match in `all`.
 
 Every mode selects before any action runs, so all choices in an iteration see the same working set; selected actions
-then run in order (`first` before `all`). `name` labels the iteration in the trace.
+then run in order (`first` before `all`). `name` labels the iteration in the trace. Since 0.5, a set may also explain
+itself there: `why`, as a choice's, and `detail`, a small, JSON-safe note, as a criterion's. Both are kept in the
+set's [`TraceEntry`](#traceentry) as given (the same object, not a copy); the loop doesn't interpret them.
 
 ### `Choice`
 
@@ -211,6 +213,8 @@ the limit adds no trace entry of its own.
 interface TraceEntry {
   iteration: number;
   set: string;                     // the choice set's name, or `set <iteration>`
+  why?: string;                    // the set's `why`, when it has one (since 0.5)
+  detail?: unknown;                // the set's `detail`, when it has one (since 0.5)
   mode?: string;                   // once the provider has returned a set
   fired: string[];                 // selected choices whose actions all completed
   evaluated: EvaluatedChoice[];    // every criterion that ran, in order, across both groups
@@ -222,7 +226,8 @@ interface TraceEntry {
 
 One iteration as the loop saw it: the default trace entry, and what a tracer receives. It's started after the finish
 check, filled in as the iteration runs, and kept as the iteration ends, so an iteration that fails leaves a partial
-entry. A `no_match` iteration is recorded with `fired: []`. `unevaluated` is empty when a set's mode is unknown. It
+entry; a set's `why` and `detail` are on it once the provider has returned the set. A `no_match` iteration is
+recorded with `fired: []`. `unevaluated` is empty when a set's mode is unknown. It
 holds only what the run decided, so two runs of the same subject give the same default trace; what was measured, such
 as the iteration's duration, reaches the tracer beside it ([`TraceContext`](#tracecontext)).
 

@@ -82,6 +82,15 @@ export function matchedWithoutNarrowing(item: EvaluatedChoice): boolean {
 // @ts-expect-error `why` is a string
 export const numericWhy: Choice<State> = { name: 'x', why: 1, criteria: always, actions: [] };
 
+// A set explains itself in its trace entry, in either kind of set.
+export const explained: ChoiceSet<State> = { name: 'review', why: 'Is it approved?', detail: { queue: 'main' }, mode: 'first', choices: [looked] };
+export const explainedCombined: ChoiceSet<State> = { why: 'Fast path first', mode: 'first_then_all', first: [], all: [] };
+export const setWhyOf = (entry: TraceEntry): string | undefined => entry.why;
+export const setDetailOf = (entry: TraceEntry): unknown => entry.detail;
+
+// @ts-expect-error a set's `why` is a string
+export const numericSetWhy: ChoiceSet<State> = { why: 1, mode: 'first', choices: [] };
+
 // @ts-expect-error an unknown mode
 export const unknownMode: ChoiceSet<State> = { mode: 'any', choices: [] };
 

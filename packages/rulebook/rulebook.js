@@ -15,6 +15,8 @@ const CHECKED = Symbol('checked rulebook');
 const FIXTURE_OPTIONS = ['fixture', 'deps', 'finishChecker', 'finalizer', 'maxIterations'];
 const DECIDE_OPTIONS = ['deps', 'maxIterations', 'onCopyLoss'];
 const COPY_LOSSES = ['drop', 'fail'];
+const PROVIDER_OPTIONS = ['onUnclaimed'];
+const UNCLAIMED = ['next', 'no_match'];
 const TEXT_OPTIONS = ['baseDir', 'imports'];
 // A macro file can be imported, by a file it imports too, so its check may say where it sits (since 0.4).
 const MACRO_FILE_OPTIONS = [...TEXT_OPTIONS, 'path'];
@@ -70,8 +72,24 @@ export class Rulebook {
     return initialWorkingSet(this.#loaded, initial);
   }
 
-  provider(deps) {
-    return rulebookProvider(this.#loaded, this.#registry, deps);
+  // `onUnclaimed` (since 0.5): when no section offers a choice, hand the iteration to the next provider (`null`, the
+  // default), or end the rulebook's turn with an empty set, so the run ends `no_match` with the iteration recorded.
+  provider(deps, options = {}) {
+    if (options === null || typeof options !== 'object') {
+      throw new TypeError(`rulebook.provider: options must be a plain object, got ${describeGiven(options)}`);
+    }
+    // A Map, a list or a class instance has no option keys of its own, and an inherited key would still be read.
+    const prototype = Object.getPrototypeOf(options);
+    if (prototype !== Object.prototype && prototype !== null) throw new TypeError('rulebook.provider: options must be a plain object');
+    const unknown = Object.keys(options).find((key) => !PROVIDER_OPTIONS.includes(key));
+    if (unknown !== undefined) {
+      throw new TypeError(`rulebook.provider: unknown option "${unknown}" (options: ${PROVIDER_OPTIONS.join(', ')})`);
+    }
+    const { onUnclaimed = 'next' } = options;
+    if (!UNCLAIMED.includes(onUnclaimed)) {
+      throw new TypeError(`rulebook.provider: onUnclaimed must be "next" or "no_match", got ${describeGiven(onUnclaimed)}`);
+    }
+    return rulebookProvider(this.#loaded, this.#registry, deps, { onUnclaimed });
   }
 
   // A key is gathered while it is present; removing it has its section gather it again.
@@ -104,13 +122,15 @@ export class Rulebook {
     }
     const onCopyLoss = options?.onCopyLoss;
     if (onCopyLoss !== undefined && !COPY_LOSSES.includes(onCopyLoss)) {
-      const given = typeof onCopyLoss === 'string' || onCopyLoss === null ? JSON.stringify(onCopyLoss)
-        : typeof onCopyLoss === 'object' ? 'an object' : `a ${typeof onCopyLoss}`;
-      throw new TypeError(`rulebook.decide: onCopyLoss must be "drop" or "fail", got ${given}`);
+      throw new TypeError(`rulebook.decide: onCopyLoss must be "drop" or "fail", got ${describeGiven(onCopyLoss)}`);
     }
     return decide({ ...options, initial, loaded: this.#loaded, registry: this.#registry });
   }
 }
+
+// An option's value as a message shows it: a string or null as written, anything else by its kind.
+const describeGiven = (value) => (typeof value === 'string' || value === null ? JSON.stringify(value)
+  : typeof value === 'object' ? 'an object' : `a ${typeof value}`);
 
 // Without this, a missing or non-string argument fails deep in the parser with a native message.
 function requireString(caller, argument, value) {
@@ -198,8 +218,8 @@ const copyEach = (entries) => Object.fromEntries(Object.entries(entries).map(([n
 }]));
 
 // As written: an expression that calls a macro shows the call, not its expansion.
-const describeSection = ({ name, whenAsWritten, needs, hitPolicy, rules }) => ({
-  name, when: whenAsWritten, needs: { ...needs }, hitPolicy, rules: rules.map(describeRule),
+const describeSection = ({ name, why, appliesAsWritten, whenAsWritten, needs, hitPolicy, rules }) => ({
+  name, why, applies: appliesAsWritten, when: whenAsWritten, needs: { ...needs }, hitPolicy, rules: rules.map(describeRule),
 });
 
 const describeRule = ({ id, selectFirst, whenAsWritten, action, params, why }) => ({

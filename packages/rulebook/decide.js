@@ -3,12 +3,8 @@
 // can't. `no_match` means nothing applied (no section claimed the working set, or one claimed and no
 // rule held); `failed` means something broke. Every decision shows its declared evidence (since 0.4).
 import { Agent } from '@belaykit/core';
-import { copyLossOf, isPlainData, kindOfValue, matchesIn } from './plain-data.js';
+import { copyLossOf, isPlainData, keyText, kindOfValue, matchesIn } from './plain-data.js';
 import { initialWorkingSet, isPresent, rulebookProvider } from './provider.js';
-
-// The set a no-claim becomes, so the run ends `no_match` (an empty choice set) rather than the
-// core's `failed` for a provider that passes.
-const NO_SECTION = { name: 'no section', mode: 'first', choices: [] };
 
 export async function decide({ loaded, registry, initial = {}, deps, maxIterations, onCopyLoss = 'drop' }) {
   const { outputs } = loaded;
@@ -16,9 +12,13 @@ export async function decide({ loaded, registry, initial = {}, deps, maxIteratio
   // The core asks the provider once per iteration, so its calls count the trace's iterations.
   let iteration = 0;
   let claimed = null;
+  let notApplicable = [];
   const provider = rulebookProvider(loaded, registry, deps, {
     aroundRuleAction: recordWriters(outputs, writers, () => iteration),
-    onClaim: (section) => { claimed = section; },
+    onClaim: (section, outOfScope) => { claimed = section; notApplicable = outOfScope; },
+    // An iteration no section offers a choice for is an empty set, so the run ends `no_match` (rather than the core's
+    // `failed` for a provider that passes) and its entry says which sections were asked.
+    onUnclaimed: 'no_match',
   });
   const outcome = await new Agent({
     initializer: () => {
@@ -28,7 +28,7 @@ export async function decide({ loaded, registry, initial = {}, deps, maxIteratio
     },
     choiceProvider: async (ws) => {
       iteration += 1;
-      return (await provider(ws)) ?? NO_SECTION;
+      return provider(ws);
     },
     finishChecker: (ws) => outputs.every((output) => isPresent(ws, output)),
   }, maxIterations === undefined ? {} : { maxIterations }).run();
@@ -48,7 +48,7 @@ export async function decide({ loaded, registry, initial = {}, deps, maxIteratio
       trace,
     };
   }
-  const message = status === 'no_match' ? noDecisionMessage(loaded, ws, claimed) : outcome.error.message;
+  const message = status === 'no_match' ? noDecisionMessage(loaded, ws, claimed, notApplicable) : outcome.error.message;
   // On a no_match run an output may still be present, written by something other than a rule (a registered function
   // that writes ws while a `when` is evaluated, say): the same fault as on a completed one.
   const undecided = status === 'no_match' ? undecidedOutputs(outputs.filter((output) => isPresent(ws, output)), writers) : [];
@@ -75,7 +75,8 @@ function copiesOf(kind, keys, ws, onCopyLoss) {
       // The reason is kept as the walk finds it: a value read again (a Proxy, say) may answer otherwise.
       let reason;
       const isRefused = (value) => (reason = whyNotCopied(value, onCopyLoss)) !== undefined;
-      const [refused] = matchesIn(ws[key], key, isRefused, 1);
+      // From ws, as a CEL message names a value (`ws.site`).
+      const [refused] = matchesIn(ws[key], `ws${keyText(ws, key)}`, isRefused, 1);
       if (refused === undefined) entries.push([key, structuredClone(ws[key])]);
       else problems.push(`decide: ${kind} "${key}" can't be copied (${refused.path} ${reason})`);
     } catch (error) {
@@ -106,14 +107,15 @@ const recordWriters = (outputs, writers, currentIteration) => async (rule, ws, r
 };
 
 // Which outputs are unset, and the sections as the provider asked them in the last iteration: in order, up to the
-// one that claimed (it had nothing that applied), those before it false; the rest weren't reached. The provider
-// reported the claiming section (`onClaim`), so no `when` is evaluated again: one that calls a registered function
-// could see a working set the run changed, or change it.
-function noDecisionMessage({ outputs, sections }, ws, claimedSection) {
+// one that claimed (it had nothing that applied), those before it out of scope (`applies` false) or false; the rest
+// weren't reached. The provider reported the claiming section and those out of scope (`onClaim`), so no `when` is
+// evaluated again: one that calls a registered function could see a working set the run changed, or change it.
+function noDecisionMessage({ outputs, sections }, ws, claimedSection, notApplicable) {
   const unset = outputs.filter((output) => !isPresent(ws, output));
   const claimed = claimedSection === null ? -1 : sections.indexOf(claimedSection);
   const described = sections.map((section, index) => {
     if (claimed !== -1 && index > claimed) return `${section.name} (not reached)`;
+    if (notApplicable.includes(section)) return `${section.name} (not applicable)`;
     if (index < claimed || claimed === -1) return `${section.name} (when false)`;
     return `${section.name} (when true, ${section.rules.length ? 'no rule held' : 'nothing left to gather'})`;
   });

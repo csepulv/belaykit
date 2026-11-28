@@ -57,9 +57,9 @@ describe('what a rulebook shows', () => {
     const { sections } = Rulebook.fromText(RULEBOOK, registry());
 
     expect(sections).toEqual([
-      { name: 'read', when: '!has(ws.page)', needs: { page: 'read_page' }, hitPolicy: 'FIRST', rules: [] },
+      { name: 'read', why: null, applies: null, when: '!has(ws.page)', needs: { page: 'read_page' }, hitPolicy: 'FIRST', rules: [] },
       {
-        name: 'segment', when: 'ws.accepted == null', needs: { segmentation: 'segment_page' }, hitPolicy: 'FIRST',
+        name: 'segment', why: null, applies: null, when: 'ws.accepted == null', needs: { segmentation: 'segment_page' }, hitPolicy: 'FIRST',
         rules: [
           { id: 'retry', selectFirst: { name: 'attempt', expression: 'ws.attempts' }, when: 'attempt == "first" && ws.segmentation == "rough"', action: 'resegment', params: {}, why: 'a rough segmentation gets one more try' },
           { id: 'segment#2', selectFirst: null, when: 'true', action: 'accept', params: { note: 'ok' }, why: null },

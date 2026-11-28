@@ -142,19 +142,28 @@ A copy of the agent's initial working set, with nothing added: a `needs` key is 
 (it is gathered when present, and not holding `undefined`). Throws a `TypeError` naming the key when `initial` already holds a declared `needs`
 key, `null` included, since it would count as gathered and its producer would never run.
 
-#### `rulebook.provider(deps)`
+#### `rulebook.provider(deps, options)`
 
 ```ts
-provider(deps?: unknown): ChoiceProvider<WorkingSet>;
+provider(deps?: unknown, options?: { onUnclaimed?: 'next' | 'no_match' }): ChoiceProvider<WorkingSet>;
 ```
 
 The choice provider, with the deps its producers and actions receive. They're fixed when you pass the provider to
-`new Agent`, so every run of that agent gets the same deps. Returns `null` when no section claims the
-working set, so it composes with code providers through `chain`. Each rule becomes a choice named by its `id`,
-carrying its `why`. A `selectFirst` rule matches on the first item, in list order, for which its `when` holds; its
+`new Agent`, so every run of that agent gets the same deps. When no section offers a choice (none claims the working
+set, or a gather-only section has nothing left to gather), `onUnclaimed` decides (since 0.5). With `'next'`, the
+default, it returns `null`, so it composes with code providers through `chain`. With `'no_match'`, it returns an
+empty set, so the run ends `no_match` with that iteration in the trace; that fits a rulebook that is the agent's only
+provider or the last in a `chain`, since an empty set claims the iteration and the providers after it don't run.
+Each set is named for its section (with `'no_match'`, `no section` when none claimed), and carries the section's
+`why` and `detail: { whenFalse, notApplicable? }` ([`SectionDetail`](#sectiondetail)): the sections before it, those
+asked and answered no in `whenFalse`, those out of scope (their `applies` false) in `notApplicable` ([Reading the
+trace](../rulebooks.md#reading-the-trace)).
+Throws a `TypeError` for options that aren't a plain object (a `Map` or a class instance included), an unknown option, or an `onUnclaimed` other than the two.
+Each rule becomes a choice named by its `id`, carrying its `why`. A `selectFirst` rule matches on the first item, in list order, for which its `when` holds; its
 action receives `selected`, and its trace entry `detail: { <name>: <index> }`. A rule whose action has a `guard` is
 checked against it first: a false guard doesn't match (`detail: { guard: false }`), and the rule's `when` and
-selection aren't evaluated. A `when` or guard that evaluates to anything but a boolean, or a `selectFirst` expression
+selection aren't evaluated. A section's `applies`, a `when` or a guard that evaluates to anything but a boolean (or
+throws), or a `selectFirst` expression
 that evaluates to anything but a list, ends the run `failed`, naming the section (and rule).
 
 #### `rulebook.regather(workingSet, key)`
@@ -239,7 +248,8 @@ which a copy resets to 0) is let go, or with `onCopyLoss: 'fail'` makes the deci
 0.4); an output that no rule's action set (something else wrote it, such as a producer beyond the key it gathers)
 makes the decision `failed` instead, naming it, and so does one present when a run ends `no_match`. `no_match`: nothing
 applied (no section claimed the working set, or one claimed and no rule held); `error` names the unset outputs and the
-sections as the provider asked them (those before the claiming one, that one, and the rest as not reached). `failed`:
+sections as the provider asked them (those before the claiming one, false or not applicable, that one, and the rest
+as not reached). `failed`:
 something broke; `error` is the run's own message, then `decide`'s own problems (an output no rule decided, a value
 that can't be copied), joined by `; `.
 
@@ -262,6 +272,8 @@ Every output of a completed decision has one: a decision whose output was set so
 ```ts
 interface Section {
   name: string;
+  why: string | null;              // what the section asks, or null (since 0.5)
+  applies: string | null;          // where it applies, checked before when, or null for everywhere (since 0.5)
   when: string;
   needs: Record<string, string>;   // needs key → producer name
   hitPolicy: 'FIRST' | 'ALL';
@@ -269,8 +281,28 @@ interface Section {
 }
 ```
 
-A section as loaded: when it applies, what it gathers, how its rules are selected, and its rules. Its expressions are
-as written: a call to a macro shows the call, not its expansion.
+A section as loaded: what it asks, where and when it applies, what it gathers, how its rules are selected, and its
+rules. Its expressions are as written: a call to a macro shows the call, not its expansion. In TypeScript, a
+`Section` you build yourself (a test double, say) needs `why` and `applies` too (`null` for none).
+
+### `SectionDetail`
+
+```ts
+interface SectionDetail {
+  whenFalse: { section: string; why?: string }[];
+  notApplicable?: string[];
+}
+```
+
+The `detail` of every trace entry for a set the rulebook returned (since 0.5): the sections before the one that
+claimed the iteration (with `onUnclaimed: 'no_match'`, and always in `decide`, every section when none claimed), in
+order, in two lists. `whenFalse`: those asked and answered no, whose `when` was false (and whose `applies` held, if
+they have one), each with its `why` when it has one; `[]` when none ([Reading the
+trace](../rulebooks.md#reading-the-trace)). `notApplicable`: the names of those out of scope, whose `applies` was
+false, present only when there is one ([A section's scope](../rulebooks.md#a-sections-scope-applies)). An iteration whose provider threw (a section's `applies` or `when` that failed or
+wasn't a boolean) has no set, so its partial entry, marked `failed: true`, has no `detail`. The core types
+`TraceEntry.detail` as `unknown`, since any provider may set it, so in TypeScript read a rulebook's as
+`entry.detail as SectionDetail | undefined` and check it: `(entry.detail as SectionDetail | undefined)?.whenFalse`.
 
 ### `Rule`
 

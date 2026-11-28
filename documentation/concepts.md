@@ -221,7 +221,7 @@ subject per item and record failed outcomes. [Getting started](getting-started.m
 Every iteration leaves a **trace entry**, returned beside the working set, never stored in it:
 
 ```js fragment
-{ iteration, set, mode, fired,
+{ iteration, set, why?, detail?, mode, fired,                             // why and detail: the set's own, if it has them
   evaluated: [{ choice, matched, why?, detail? } | { choice, error, why? }],  // every criterion that ran, in order
   unevaluated: [name],                                                     // choices whose criteria never ran
   executed: [{ choice, action }],                                          // each action that completed, by index
@@ -229,7 +229,9 @@ Every iteration leaves a **trace entry**, returned beside the working set, never
 ```
 
 An iteration that fails still leaves its partial entry, so a failed run shows where it stopped. A criterion's
-`detail` is recorded; its `data` never is. An entry holds only what the run decided, so two runs that decide the
+`detail` is recorded; its `data` never is. A choice set may explain itself too, with a `why` and a `detail` of its own
+(since 0.5), kept on its entry; a rulebook uses them for the section's question and the sections it passed over
+([Reading the trace](rulebooks.md#reading-the-trace)). An entry holds only what the run decided, so two runs that decide the
 same way leave the same trace, and you can store it, compare it or derive an id from it. What was measured, such as
 how long an iteration took, reaches the tracer beside the entry (below), for an agent that wants to keep it.
 

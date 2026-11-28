@@ -35,10 +35,13 @@ export interface Choice<State, Data = unknown> {
  *
  * Every mode selects before any action runs, so all choices in an iteration see
  * the same working set. Selected actions then run in order (`first` before `all`).
+ *
+ * A set may explain itself in its trace entry: `why`, as a choice's, and `detail`, a small,
+ * JSON-safe note, as a criterion's. Both are kept as given; the loop doesn't interpret them.
  */
 export type ChoiceSet<State> =
-  | { name?: string; mode: 'first' | 'all'; choices: Choice<State, any>[] }
-  | { name?: string; mode: 'first_else_all' | 'first_then_all'; first: Choice<State, any>[]; all: Choice<State, any>[] };
+  | { name?: string; why?: string; detail?: unknown; mode: 'first' | 'all'; choices: Choice<State, any>[] }
+  | { name?: string; why?: string; detail?: unknown; mode: 'first_else_all' | 'first_then_all'; first: Choice<State, any>[]; all: Choice<State, any>[] };
 
 /**
  * Given the working set, the choices that make sense now, or `null` for nothing to offer.
@@ -119,6 +122,10 @@ export interface TraceEntry {
   iteration: number;
   /** The choice set's `name`, or `set <iteration>` when it has none or the provider failed. */
   set: string;
+  /** The set's `why`, when it has one. */
+  why?: string;
+  /** The set's `detail`, when it has one. */
+  detail?: unknown;
   /** The set's mode, once the provider has returned one. */
   mode?: string;
   /** Selected choices whose actions all completed. */

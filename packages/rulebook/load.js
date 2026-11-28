@@ -138,6 +138,9 @@ export function loadRulebookText(text, registry, { baseDir, imports } = {}) {
 
   const sections = document.sections.map((section) => {
     const label = `section "${section.name}"`;
+    if (section.why !== undefined && typeof section.why !== 'string') errors.push(`${label} why: must be a string`);
+    const hasApplies = section.applies !== undefined;
+    if (hasApplies && typeof section.applies !== 'string') errors.push(`${label} applies: must be a string`);
     for (const [key, producer] of Object.entries(section.needs ?? {})) {
       if (key in Object.prototype) errors.push(`${label} needs "${key}": that name is a property of every JavaScript object; use another`);
       if (!Object.hasOwn(registry.producers, producer)) errors.push(`${label} needs "${key}": unknown producer "${producer}"`);
@@ -179,6 +182,10 @@ export function loadRulebookText(text, registry, { baseDir, imports } = {}) {
     errors.push(...catchAllErrors(label, section, hitPolicy, rules, { env, actionGuards }));
     return {
       name: section.name,
+      why: section.why ?? null,
+      // Checked as `when` is (a boolean, shapes, macros); a non-string was reported above.
+      applies: hasApplies && typeof section.applies === 'string' ? expand(`${label} applies`, section.applies) : null,
+      appliesAsWritten: hasApplies && typeof section.applies === 'string' ? section.applies : null,
       when: expand(`${label} when`, section.when),
       whenAsWritten: section.when,
       needs: section.needs ?? {},

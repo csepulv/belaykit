@@ -5,7 +5,7 @@ import { Agent, always, chain } from '@belaykit/core';
 import { describeFunctions, loadFixture, Rulebook, schemaVersions, version } from '@belaykit/rulebook';
 import type {
   ActionContext, DecidedBy, Decision, Fixture, FixtureRun, JsonSchema, Producer, RegisteredAction, RegisteredFunction, Registry, Rule,
-  RulebookTextOptions, Section, SelectedItem, WorkingSet,
+  RulebookTextOptions, Section, SectionDetail, SelectedItem, WorkingSet,
 } from '@belaykit/rulebook';
 
 interface Deps {
@@ -84,6 +84,33 @@ export const alone = new Agent<Subject, State>({
   choiceProvider: rulebook.provider(),
   finishChecker: (ws) => ws.write !== null,
 });
+
+// Opted in, it ends the run no_match when no section offers a choice; the default hands the iteration on.
+export const recorded = new Agent<Subject, State>({
+  initializer: (subject) => rulebook.initialize(subject),
+  choiceProvider: rulebook.provider(undefined, { onUnclaimed: 'no_match' }),
+  finishChecker: (ws) => ws.write !== null,
+});
+export const handedOn = rulebook.provider({}, { onUnclaimed: 'next' });
+
+// @ts-expect-error onUnclaimed is "next" or "no_match"
+export const unknownUnclaimed = rulebook.provider(undefined, { onUnclaimed: 'end' });
+
+// @ts-expect-error the option is onUnclaimed
+export const misspelledUnclaimed = rulebook.provider(undefined, { onUnclamed: 'no_match' });
+
+export const sectionWhys: (string | null)[] = rulebook.sections.map((section) => section.why);
+export const sectionScopes: (string | null)[] = rulebook.sections.map((section) => section.applies);
+export const outOfScope = (detail: SectionDetail): string[] => detail.notApplicable ?? [];
+
+// A rulebook entry's detail names the sections passed over, each with its question when it has one.
+export async function passedOver(): Promise<string[]> {
+  const decision = await rulebook.decide({ item: 'x' });
+  return decision.trace.flatMap((entry) => ((entry.detail as SectionDetail | undefined)?.whenFalse ?? []).map(({ section, why }) => `${section}: ${why ?? '-'}`));
+}
+
+// @ts-expect-error a passed-over section is named by `section`, not `name`
+export const misnamedPassedOver: SectionDetail = { whenFalse: [{ name: 'gather' }] };
 
 export async function describeRun(): Promise<string> {
   const outcome = await agent.run({ item: 'x' });

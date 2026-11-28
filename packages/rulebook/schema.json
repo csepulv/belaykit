@@ -1,5 +1,5 @@
 {
-  "$comment": "A BelayKit rulebook: version, imports (macro files, relative to the rulebook), hitPolicyDefault, outputs (what rules.decide returns), evidence (the keys every decision shows), and sections, each with a name, when, needs, hitPolicy, exhaustive and rules; a rule has an optional id and selectFirst (one binding name mapped to a CEL list expression), a when, a then naming a registered action, and a why. Anything else is a CEL expression or a registered action.",
+  "$comment": "A BelayKit rulebook: version, imports (macro files, relative to the rulebook), hitPolicyDefault, outputs (what rules.decide returns), evidence (the keys every decision shows), and sections, each with a name, why, applies, when, needs, hitPolicy, exhaustive and rules; a rule has an optional id and selectFirst (one binding name mapped to a CEL list expression), a when, a then naming a registered action, and a why. Anything else is a CEL expression or a registered action.",
   "type": "object",
   "required": ["version", "sections"],
   "additionalProperties": false,
@@ -33,6 +33,8 @@
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "why": { "$comment": "A string; its type is checked by the loader, so a wrong one doesn't hide the file's other problems." },
+          "applies": { "$comment": "CEL: where the section applies, evaluated before when. A string; its type is checked by the loader, as why's is." },
           "when": { "type": "string" },
           "needs": { "type": "object", "additionalProperties": { "type": "string" } },
           "hitPolicy": { "enum": ["FIRST", "ALL"] },

@@ -142,11 +142,32 @@ export interface Rule {
 /** A section as loaded: when it applies (as written), what it gathers, how its rules are selected, and its rules. */
 export interface Section {
   name: string;
+  /** What the section asks (since 0.5), or `null`. Carried into its trace entries. */
+  why: string | null;
+  /**
+   * Where the section applies (since 0.5), as written, or `null` for everywhere. Evaluated before `when`, which
+   * isn't evaluated when it is false.
+   */
+  applies: string | null;
   when: string;
   /** `needs` key → producer name. */
   needs: Record<string, string>;
   hitPolicy: 'FIRST' | 'ALL';
   rules: Rule[];
+}
+
+/**
+ * The `detail` of every trace entry for a set a rulebook returned (since 0.5; a failed iteration whose
+ * provider threw has none): the sections before the one that claimed the iteration (every section
+ * when none claimed), in order, split in two. `whenFalse`: those asked and answered no (their
+ * `applies` held, or they have none, and their `when` was false), each with its `why` when it has
+ * one; `[]` when none. `notApplicable`: the names of those out of scope (`applies` false), present
+ * only when there is one. `TraceEntry.detail` is `unknown` in the core, so read it as this:
+ * `entry.detail as SectionDetail | undefined`.
+ */
+export interface SectionDetail {
+  whenFalse: { section: string; why?: string }[];
+  notApplicable?: string[];
 }
 
 /** A rulebook run written as text: where it starts, what producers return, how it should end. */
@@ -335,17 +356,24 @@ export class Rulebook {
   initialize<Initial extends Record<string, unknown>>(initial: Initial): Initial & WorkingSet;
 
   /**
-   * The choice provider for one run's deps, which reach producers and actions. Returns `null` when
-   * no section claims the working set, so it composes with code providers through `chain`. Each
-   * rule becomes a choice named by its `id`, carrying its `why`. A `selectFirst` rule matches on
+   * The choice provider for one run's deps, which reach producers and actions. When no section
+   * offers a choice (none claims the working set, or a gather-only section has nothing left to
+   * gather), `onUnclaimed` decides (since 0.5): `'next'`, the default, returns `null`, so it composes
+   * with code providers through `chain`; `'no_match'` returns an empty set, so the run ends
+   * `no_match` with that iteration in the trace, which fits a rulebook that is the agent's only
+   * provider or the last in a `chain`. Each set is named for its section (or `no section`), carries
+   * the section's `why`, and has `detail` ({@link SectionDetail}): the sections before it, those
+   * asked and answered no in `whenFalse`, those out of scope (`applies` false) in `notApplicable`.
+   * A section's `applies` is checked before its `when`, which isn't evaluated out of scope. Each rule becomes a choice named by its `id`, carrying its `why`. A `selectFirst` rule matches on
    * the first item, in list order, for which its `when` holds; its action receives `selected`,
    * and its trace entry `detail: { <name>: <index> }`. A rule whose action has a `guard` is first
    * checked against it: a false guard doesn't match (`detail: { guard: false }`), without evaluating
-   * the rule's `when` or selection. A `when` or guard that evaluates to anything but a
-   * boolean, or a `selectFirst` expression that evaluates to anything but a list, throws, so the
-   * run ends `failed` naming the section (and rule).
+   * the rule's `when` or selection. A section's `applies`, a `when` or a guard that evaluates to
+   * anything but a boolean (or throws), or a `selectFirst` expression that evaluates to anything but a list, throws, so the
+   * run ends `failed` naming the section (and rule). Throws a `TypeError` for options that aren't a
+   * plain object, an unknown option, or an `onUnclaimed` other than the two.
    */
-  provider(deps?: unknown): ChoiceProvider<WorkingSet>;
+  provider(deps?: unknown, options?: { onUnclaimed?: 'next' | 'no_match' }): ChoiceProvider<WorkingSet>;
 
   /**
    * Has a `needs` key gathered again: deletes it from the working set, so its section gathers it

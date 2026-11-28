@@ -6,6 +6,45 @@ at the same version. The layout follows [Keep a Changelog](https://keepachangelo
 [Upgrading](documentation/upgrading.md) says what to do for each change that can stop code written for an earlier
 version.
 
+## 0.5.0 - 2026-11-27
+
+Upgrade all three together: `@belaykit/rulebook` 0.5 takes `@belaykit/core` 0.5 as its peer, since it relies on
+the core to keep a choice set's `why` and `detail`, and `belaykit` 0.5 depends on it.
+
+### Added
+
+- **A choice set's `why` and `detail`:** a provider's set may explain itself, and the core keeps both on its trace
+  entry (`ChoiceSet`, `TraceEntry`), as given. A set without them gives the entry it gave before.
+- **A section's `why`** in a rulebook: what the section asks, in `rulebook.sections` (`Section.why`, `null` when
+  absent) and on every trace entry of that section. A `why` that isn't a string is a load problem.
+- **The sections passed over, in the trace:** every entry a rulebook gives has `detail: { whenFalse }`, the sections
+  before the claiming one that were asked and answered no (their `when` false), each `{ section, why }`; `[]` when
+  none was (typed as `SectionDetail`). So a stored trace says which questions were asked and answered no, without the
+  rulebook file. See
+  [Reading the trace](documentation/rulebooks.md#reading-the-trace).
+- **A section's `applies`:** where the section applies (a site, a kind of case), checked before `when`; out of scope,
+  its `when` isn't evaluated, and the trace names it in `detail.notApplicable` (present only when there is one), so
+  `whenFalse` holds only the questions asked. `Section.applies`, `SectionDetail.notApplicable`. See
+  [A section's scope](documentation/rulebooks.md#a-sections-scope-applies).
+- **`rules.provider(deps, { onUnclaimed })`:** `'next'` (the default) returns `null` when no section offers a choice,
+  as before; `'no_match'` returns an empty set, so a rulebook that is the agent's only provider, or the last in a
+  `chain`, ends the run `no_match` with that iteration in the trace. See
+  [Running a rulebook](documentation/rulebooks.md#running-a-rulebook).
+
+### Changed
+
+- **A copy problem names its value from `ws`,** as a CEL message does: `decide`'s "can't be copied" messages now say
+  `ws.site is an instance of Site`, not `site is an instance of Site`, and quote a key that isn't a plain name
+  (`ws["site-note"]`). See [Upgrading](documentation/upgrading.md#from-04-to-05).
+- **A rulebook's trace entries gain `detail`, and some `why`;** `rulebook.sections` entries gain `why` and
+  `applies`. Code or tests that compare an entry or a section whole see the new keys.
+- **`decide` names a finished gather-only section's entry for the section,** not `no section`: an iteration whose
+  gather-only section claimed with nothing left to gather.
+- **`rules.provider` checks a second argument:** options that aren't a plain object, an unknown option, or a bad
+  `onUnclaimed` are a `TypeError`. It ignored a second argument before.
+
+See [Upgrading](documentation/upgrading.md#from-04-to-05) for each.
+
 ## 0.4.0 - 2026-10-25
 
 Upgrade all three together: `@belaykit/rulebook` 0.4 takes `@belaykit/core` 0.4 as its peer, and `belaykit` 0.4

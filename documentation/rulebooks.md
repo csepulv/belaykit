@@ -46,7 +46,9 @@ sections:
 | `evidence` | top | Optional, with `outputs`. Other working-set keys every decision shows, as the run left them. See [below](#deciding-with-a-rulebook). |
 | `sections` | top | The sections, in order. |
 | `name` | section | Names the iteration in the trace. |
-| `when` | section | CEL: when this section applies. |
+| `why` | section | Optional. A string: what the section asks, carried into the trace (leave the key out for none; an empty `why:` is a load problem). See [Reading the trace](#reading-the-trace). |
+| `applies` | section | Optional. CEL: where the section applies (a site, a kind of case), checked before `when` on each iteration; out of scope, its `when` isn't asked (an empty `applies:` is a load problem). See [A section's scope](#a-sections-scope-applies). |
+| `when` | section | CEL: the section's condition: it claims the iteration when this holds (and its `applies` does). With `applies`, the question it asks in scope. |
 | `needs` | section | `{ key: producer }`: working-set keys this section gathers before its rules run. |
 | `hitPolicy` | section | `FIRST` (the first rule that holds) or `ALL` (every rule that holds). |
 | `exhaustive` | section | Optional, `false` only: this `FIRST` section needs no catch-all rule. See [below](#when-no-rule-holds). |
@@ -64,20 +66,23 @@ letters, digits and underscores. So a rule is `type_next`, not `type-next` as a 
 
 On each iteration the rulebook's provider looks at the working set (`ws` in CEL):
 
-1. It takes the **first section whose `when` holds**. Later sections aren't tried in that iteration, even if the
-   first one has nothing to do.
+1. It takes the **first section whose `when` holds** (and whose `applies` holds, for a section that has one: it is
+   checked first, and when it is false the section's `when` isn't evaluated). Later sections aren't tried in that
+   iteration, even if the first one has nothing to do.
 2. If that section has `needs` keys not yet **gathered** (not present in the working set), it returns a choice set
    that runs their producers (`gather <key>` in the trace).
 3. Otherwise it returns the section's rules as a choice set, under its hit policy: each rule is a choice named by its
    `id`, whose criteria check its action's [guard](#guarded-actions), if it has one, then evaluate its `when`, and
    whose action is the registered action in `then`.
-4. If no section's `when` holds, or the claiming section only gathers and its needs are met, it returns `null`:
+4. If no section claims (none applies with a `when` that holds), or the claiming section only gathers and its needs
+   are met, it returns `null`:
    nothing to offer. As an agent's only provider, that ends the run `failed`; in a `chain`, the next provider takes
-   the iteration.
+   the iteration. With `rules.provider(deps, { onUnclaimed: 'no_match' })` it returns an empty set instead, so the
+   run ends `no_match` with that iteration in the trace (see [Running a rulebook](#running-a-rulebook)).
 
 ```mermaid
 flowchart TD
-    WS(["the working set, ws"]) --> Section{"the first section<br/>whose when holds"}
+    WS(["the working set, ws"]) --> Section{"the first section that applies<br/>and whose when holds"}
     Section -->|"none holds"| Null(["null: nothing to offer"])
     Section -->|"found"| Needs{"needs keys<br/>not yet present?"}
     Needs -->|"yes"| Gather(["a choice set that runs<br/>their producers"])
@@ -142,7 +147,7 @@ the rulebook doesn't declare throws a `TypeError`, which ends the run `failed`, 
 
 ## Conditions in CEL
 
-Every `when` is a CEL expression over `ws`, and it must be a boolean. One whose type is known when the rulebook loads
+Every `when` (and a section's `applies`) is a CEL expression over `ws`, and it must be a boolean. One whose type is known when the rulebook loads
 (a string, a number, a list) is refused then; one whose type is only known at run time (a bare `ws.flag`) fails the run
 if it evaluates to anything but `true` or `false`. It's never read as "no match".
 
@@ -322,7 +327,7 @@ isConfirmed(ws.facts)
   (below the list).
 - **Which macros a rulebook can call:** those of the files it imports itself. A macro's body can call the macros of
   its own file and of the files that file imports. So every name a rulebook calls is in a file it names.
-- **Where a macro can be called:** anywhere a rulebook has CEL: a section's or a rule's `when`, a `selectFirst` list,
+- **Where a macro can be called:** anywhere a rulebook has CEL: a section's or a rule's `when`, a section's `applies`, a `selectFirst` list,
   and a [templated param](#templated-params)'s placeholders. It can't be called in an action's
   [guard](#guarded-actions), which is code in the registry.
 - **How it's called:** by name, with parentheses and an argument for each param: `isReady()` or `isConfirmed(ws.facts)`.
@@ -899,6 +904,149 @@ pass `fileURLToPath(new URL('triage.rules.yaml', import.meta.url))` (from `node:
 is; an agent that needs different deps per subject puts them in the working set or makes an agent per subject. `rules.sections` and `rules.declaredKeys` show what was loaded (as
 copies). Only `Rulebook.load` and `Rulebook.fromText` make a rulebook, so every one has passed its checks.
 
+When no section offers a choice, the provider returns `null` by default (`onUnclaimed: 'next'`), so the next provider
+in a `chain` takes the iteration, or, alone, the run fails. A rulebook that is the agent's only provider, or the last
+in a `chain`, can pass `rules.provider(deps, { onUnclaimed: 'no_match' })` instead: it returns an empty set, so the
+run ends `no_match`, as `rules.decide` does, and that iteration is in the trace. It doesn't fit a rulebook before
+code in a `chain`: an empty set claims the iteration, so the providers after it wouldn't run. There the rulebook's
+passed-over sections aren't recorded for that iteration.
+
+### Reading the trace
+
+Each iteration a rulebook claims is named for its section, and since the provider takes the first section that
+applies and whose `when` holds, every section before it was either out of scope or asked and answered no. The entry
+says so (since 0.5): `why` is the claiming section's `why`, if it has one, and `detail.whenFalse` lists the sections
+before it that were asked, in order, each `{ section, why }`, `why` left out for a section without one (those out of
+scope are in `detail.notApplicable`: [A section's scope](#a-sections-scope-applies)). So a stored trace says which questions were asked and how each was
+answered without the rulebook file it ran under:
+
+```js run
+import { Rulebook } from '@belaykit/rulebook';
+
+const registry = {
+  producers: { load_usage: { writes: ['usage'], run: async (ws, deps) => deps.usage[ws.item] } },
+  actions: {
+    settle: {
+      writes: ['routing'],
+      params: { type: 'object', properties: { routing: { type: 'string' } }, additionalProperties: false },
+      run: async (ws, { params }) => { ws.routing = params.routing; },
+    },
+  },
+  initialKeys: ['item', 'recurs'],
+};
+const rules = Rulebook.fromText(`
+version: 1
+outputs: [routing]
+sections:
+  - name: recurrence
+    why: Was it seen on another day?
+    when: '!has(ws.routing) && ws.recurs'
+    rules:
+      - when: "true"
+        then: { action: settle, routing: watch }
+  - name: usage
+    when: '!has(ws.routing)'
+    needs: { usage: load_usage }
+    rules:
+      - when: ws.usage.unused == true
+        then: { action: settle, routing: close }
+      - when: "true"
+        then: { action: settle, routing: review }
+`, registry);
+const deps = { usage: { a: { unused: true } } };
+
+for (const [item, recurs] of [['a', true], ['a', false]]) {
+  const decision = await rules.decide({ item, recurs }, { deps });
+  console.log(decision.outputs);
+  for (const { set, why, fired, detail } of decision.trace) console.log(' ', set, why ?? '-', fired, JSON.stringify(detail.whenFalse));
+}
+```
+
+```text output
+{ routing: 'watch' }
+  recurrence Was it seen on another day? [ 'recurrence#1' ] []
+{ routing: 'close' }
+  usage - [ 'gather usage' ] [{"section":"recurrence","why":"Was it seen on another day?"}]
+  usage - [ 'usage#1' ] [{"section":"recurrence","why":"Was it seen on another day?"}]
+```
+
+`whenFalse` is on every entry for a set the rulebook returned, `[]` when no section before the claiming one was asked
+(the first section claimed, or every one before it was out of scope). The one exception is an iteration whose
+provider threw (a section's `applies` or `when` that failed, or wasn't a boolean): the core has no set to read,
+so that partial entry, marked `failed: true`, has no `detail`. So read it as `entry.detail?.whenFalse`, and take a
+rulebook entry without it, not marked `failed`, as recorded before it existed (a code provider's entries in a `chain`
+have only what that provider sets). Each iteration asks the sections from the top again, so a gathering iteration and
+the rule iteration after it list the same sections. In `decide`, and with `onUnclaimed: 'no_match'`, an iteration no
+section claims is named `no section`, with every section in `whenFalse` (or `notApplicable`, below); one whose
+gather-only section had nothing left is named for that section.
+
+### A section's scope: `applies`
+
+A section's `when` is often two things at once: where the section applies (a site, a kind of case) and the question
+it asks. Then a `why` on it would put that question, answered no, in the trace of every case the section was never
+about. `applies` says the first part on its own: it is checked before `when`, and a section whose `applies` is false
+isn't asked its question. The trace names it in `detail.notApplicable` instead, so `whenFalse` holds only the
+questions asked:
+
+```js run
+import { Rulebook } from '@belaykit/rulebook';
+
+const registry = {
+  producers: {},
+  actions: {
+    settle: {
+      writes: ['routing'],
+      params: { type: 'object', properties: { routing: { type: 'string' } }, additionalProperties: false },
+      run: async (ws, { params }) => { ws.routing = params.routing; },
+    },
+  },
+  initialKeys: ['ticket'],
+};
+const rules = Rulebook.fromText(`
+version: 1
+outputs: [routing]
+sections:
+  - name: lab_test
+    why: Does the ticket carry the lab's test tag?
+    applies: ws.ticket.site == "lab"
+    when: ws.ticket.tagged
+    rules:
+      - when: "true"
+        then: { action: settle, routing: ignore }
+  - name: urgent
+    why: Is the ticket urgent?
+    when: ws.ticket.urgent
+    rules:
+      - when: "true"
+        then: { action: settle, routing: page }
+  - name: standard
+    when: "true"
+    rules:
+      - when: "true"
+        then: { action: settle, routing: queue }
+`, registry);
+
+for (const ticket of [{ site: 'office', tagged: true, urgent: false }, { site: 'lab', tagged: false, urgent: false }]) {
+  const { trace: [entry] } = await rules.decide({ ticket });
+  console.log(ticket.site, entry.set, JSON.stringify(entry.detail));
+}
+```
+
+```text output
+office standard {"notApplicable":["lab_test"],"whenFalse":[{"section":"urgent","why":"Is the ticket urgent?"}]}
+lab standard {"whenFalse":[{"section":"lab_test","why":"Does the ticket carry the lab's test tag?"},{"section":"urgent","why":"Is the ticket urgent?"}]}
+```
+
+`notApplicable` lists the out-of-scope sections before the claiming one by name, in order, and is present only when
+there is one, so an entry has it only for a rulebook that uses `applies`. Each list keeps the rulebook's order, but
+the two don't interleave: the trace says which sections were out of scope and which were asked, not in what order the
+two kinds came. `applies` is checked on each iteration, against the working set as it is then, as `when` is: a
+boolean, its fields against the registry's shapes, macros callable; one that throws, or isn't a boolean, fails the run,
+naming the section and its `applies`, as a failing `when` does. Since `when` isn't evaluated out of scope, `applies` can
+protect it: `applies: has(ws.ticket.area)` lets `when` read `ws.ticket.area`. A section that is all scope keeps
+`when: "true"` and asks its question in its rules. In `decide`'s `no_match` message, a section out of scope is
+`(not applicable)`.
+
 ## Deciding with a rulebook
 
 A rulebook can also be a decision function on its own. It declares its **outputs**, the keys it decides, and
@@ -954,10 +1102,12 @@ no_match decide: no section decided; unset outputs: routing, reason; sections: g
 for each output the section, the rule (its `id`, or `<section>#<n>` as the trace names it) and the iteration of the
 last rule whose action gave it a new value; `no_match` when nothing
 applied (no section claimed the working set, or one claimed and no rule held), its `error` naming the unset outputs
-and the sections as they were asked: those before the one that claimed (`when false`), that one (`no rule held`, or
+and the sections as they were asked: those before the one that claimed (`when false`, or `not applicable` for one out
+of scope), that one (`no rule held`, or
 `nothing left to gather` for a gather-only section), and the rest (`not reached`); `failed` when something broke, with
 the run's own message, then `decide`'s own problems (an output no rule decided, a value that can't be copied), joined
-by `; `. Each comes with the `trace`; when no section claims, its last entry is a set named `no section`. When the
+by `; `. Each comes with the `trace`; when no section claims, its last entry is a set named `no section`, and when a
+gather-only section has nothing left, one named for that section (see [Reading the trace](#reading-the-trace)). When the
 rulebook loads, every output must be written by some action's `writes`, and none may be set by gathering (a `needs`
 key, or in a producer's `writes`). An initial working set that already holds an output, or a `needs` key, fails the
 run, naming it.
@@ -985,7 +1135,7 @@ that can't be copied is left out of `evidence`, as `broken` and `legacy` show be
 without an error: a symbol key, a key that isn't enumerable, and a built-in's own keys (a `Map`'s, `Set`'s, `Date`'s,
 `RegExp`'s, a buffer's). A list's extra keys are kept. A `RegExp`'s `lastIndex` is kept but comes back 0. By default
 these are let go; with `onCopyLoss: 'fail'`, such a key, or a non-zero `lastIndex`, fails the decision, naming where
-it is (`routing has a symbol key, Symbol(tag), which a copy leaves out`). CEL reads plain data too: a
+it is (`ws.routing has a symbol key, Symbol(tag), which a copy leaves out`). CEL reads plain data too: a
 class instance an expression reaches fails the run, and its message names where values of that type are in `ws`:
 
 ```js run
@@ -1033,12 +1183,15 @@ for (const item of ['hq', 'branch', 'broken', 'legacy']) {
 hq completed { routing: 'managed' } { site: { managed: true } }
 branch completed { routing: 'default' } { site: null }
 broken failed decide: evidence "site" can't be copied (describe() {} could not be cloned.) {}
-legacy failed decide/managed criteria failed: ws.site is an instance of Site, which CEL can't read (keep the working set to plain data: objects, lists, strings, numbers, booleans, null, Map, Set, Date); decide: evidence "site" can't be copied (site is an instance of Site; a copy would drop its class, private fields and getters) {}
+legacy failed decide/managed criteria failed: ws.site is an instance of Site, which CEL can't read (keep the working set to plain data: objects, lists, strings, numbers, booleans, null, Map, Set, Date); decide: evidence "site" can't be copied (ws.site is an instance of Site; a copy would drop its class, private fields and getters) {}
 ```
 
 `decide` rejects with a `TypeError` for a rulebook without `outputs`, an option
 it doesn't take, or an option's bad value (`maxIterations: 0`, `onCopyLoss: 'strict'`). A fixture runs the rulebook as a provider instead, so
-where `decide` says `no_match` for "no section claimed", `runFixture` says `failed`, as an agent's run would. The
+where `decide` says `no_match` for "no section claimed", `runFixture` says `failed`, as an agent's run does with the
+provider's default (`onUnclaimed: 'next'`). A fixture always runs that way and doesn't take `onUnclaimed`, so for an
+agent that passes `'no_match'`, a fixture expects `failed` where the agent ends `no_match`, and its trace has no `no
+section` entry. The
 other way round, `decide` says `failed` where an output something other than a rule wrote (a registered function, say)
 is present, and a fixture reports the run's own status, such as `no_match`; it has no outputs to check.
 
@@ -1101,8 +1254,8 @@ completed []
 
 ## Errors at run time
 
-A run that a rulebook drives fails, naming its place, when a section's `when` or a rule's `when` isn't a boolean (or
-fails), when an action's [guard](#guarded-actions) isn't a boolean (or fails), when a `selectFirst` expression isn't a list (or fails), when a `selectFirst` rule's `when` fails for one item (counted
+A run that a rulebook drives fails, naming its place, when a section's `applies` or `when`, or a rule's `when`, isn't a
+boolean (or fails), when an action's [guard](#guarded-actions) isn't a boolean (or fails), when a `selectFirst` expression isn't a list (or fails), when a `selectFirst` rule's `when` fails for one item (counted
 from 0, like `selected.index`), when an action throws (or calls `regather` with an undeclared key), and when a
 producer throws. In that order (three more are shown where their features are: a producer that returns `undefined`,
 [in The working set](#the-working-set-and-needs-keys); a placeholder whose value can't become text, in

@@ -9,6 +9,29 @@ first. [CHANGELOG.md](../CHANGELOG.md) lists every change; this page covers the 
 rulebook that worked before. Each example runs on the current version, so a message a later release reworded shows
 its new wording, in the older sections too.
 
+## From 0.4 to 0.5
+
+Upgrade the packages together: `@belaykit/rulebook` 0.5 takes `@belaykit/core` 0.5 as its peer, since it relies on
+the core to keep a set's `why` and `detail`, which a 0.4 core drops without an error.
+
+```bash
+npm install @belaykit/core@^0.5.0 @belaykit/rulebook@^0.5.0
+npm install belaykit@^0.5.0 @belaykit/rulebook@^0.5.0     # if you use the core as belaykit
+```
+
+A rulebook that worked with 0.4 loads unchanged. What changed is a message's wording, what a rulebook's trace and
+sections hold, and what a choice set's `why` and `detail` do, which matters to code or a test that compares them whole:
+
+| Change | What you see | What to do |
+| --- | --- | --- |
+| A copy problem names its value from `ws` | `decide`'s "can't be copied" message says `ws.site is an instance of Site` where 0.4 said `site is an instance of Site`, and `ws["site-note"]` for a key that isn't a plain name, as a CEL message names a value | update a test that matches the old text |
+| A rulebook's trace entries have `detail`, and a section's `why` | every entry for a set the rulebook returned, from `decide`, `rules.provider` or a fixture run, has `detail: { whenFalse: [...] }`, and `why` when its section has one; `decide`'s `no section` entry lists every section. A failed iteration whose provider threw has neither | update a test or a stored-trace check that compares an entry whole (`toEqual`, `toStrictEqual`), or an id or hash derived from one, which changes for the same case; compare the fields you mean instead, and read `entry.detail?.whenFalse` |
+| `rulebook.sections` entries have `why` and `applies` | each section is `{ name, why, applies, when, needs, hitPolicy, rules }`, `why` and `applies` a string or `null` | update a test that compares a section whole |
+| `decide` names a finished gather-only section | when a gather-only section claims with nothing left to gather, the last entry's `set` is that section's name, where 0.4 said `no section` | code that reads `entry.set === 'no section'` to mean "nothing applied" reads the decision's `status` (`no_match`) instead of the set's name; `entry.fired.length === 0` holds too, and also when a claiming section has no rule that holds |
+| `rules.provider` checks its second argument | `rules.provider(deps, something)` throws a `TypeError` unless `something` is a plain options object of known keys | pass only `deps`, or `{ onUnclaimed: 'next' }` / `{ onUnclaimed: 'no_match' }` |
+| A choice set's `why` and `detail` reach the trace | a code provider whose sets already had `why` or `detail` keys, which 0.4 ignored, now gets them on each entry | drop the keys, or expect them on the entry |
+| `Section` has `why` and `applies` in TypeScript | a `Section` you build yourself (a test double) needs both | add `why: null, applies: null` |
+
 ## From 0.3 to 0.4
 
 Upgrade the packages together, as for 0.3: `@belaykit/rulebook` 0.4 takes `@belaykit/core` 0.4 as its peer.
@@ -87,7 +110,7 @@ console.log((await selecting.decide({})).error);
 { route: 'hold' } is the working set's: false
 decide: output "routing" can't be copied (() => 'held' could not be cloned.)
 { route: 'hold' }
-decide: output "routing" can't be copied (routing has a symbol key, Symbol(tag), which a copy leaves out)
+decide: output "routing" can't be copied (ws.routing has a symbol key, Symbol(tag), which a copy leaves out)
 decide/decide#1 criteria failed: selectFirst: No such key: items
 ```
 

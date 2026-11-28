@@ -52,17 +52,25 @@ export function initialWorkingSet(loaded, initial = {}) {
 // `aroundRuleAction(rule, ws, run)` wraps each rule's action, for `decide` (decide.js); `rule` is
 // `{ section, rule }` as the trace names them. Gathering isn't a rule, so it isn't wrapped.
 // `onClaim(section)` hears which section claimed each iteration (null for none), so `decide` can say so without
-// evaluating a `when` again after the run.
-export function rulebookProvider(loaded, registry, deps = {}, { aroundRuleAction = (_rule, _ws, run) => run(), onClaim = () => {} } = {}) {
-  // A non-boolean result is an authoring error, never a "no match": it fails the run.
-  const holds = (expression, variables, environment = loaded.env) => {
+// evaluating a `when` again after the run. `onUnclaimed` is `rules.provider`'s option: with `'no_match'`, an
+// iteration no section offers a choice for gets an empty set rather than `null`, so it is recorded.
+//
+// Every set says, for the trace (since 0.5), the claiming section's `why` and the sections before it: those out of
+// scope (`applies` false) by name, and those asked and answered no (`when` false) with their `why`. The search stops
+// at the first section that applies and whose `when` holds, and an `applies` or `when` that throws fails the run.
+// `onClaim(section, notApplicable)` hears the out-of-scope sections too.
+export function rulebookProvider(loaded, registry, deps = {}, {
+  aroundRuleAction = (_rule, _ws, run) => run(), onClaim = () => {}, onUnclaimed = 'next',
+} = {}) {
+  // A non-boolean result is an authoring error, never a "no match": it fails the run. `what` names the expression.
+  const holds = (expression, variables, environment = loaded.env, what = 'when') => {
     let result;
     try {
       result = environment.evaluate(expression, variables);
     } catch (error) {
       throw new Error(celMessage(error, variables), { cause: error });
     }
-    if (typeof result !== 'boolean') throw new TypeError(`when evaluated to ${celTypeOf(result)}, expected a boolean`);
+    if (typeof result !== 'boolean') throw new TypeError(`${what} evaluated to ${celTypeOf(result)}, expected a boolean`);
     return result;
   };
   // The action's guard comes first (since 0.2): when it's false the rule doesn't match, and its
@@ -73,18 +81,21 @@ export function rulebookProvider(loaded, registry, deps = {}, { aroundRuleAction
   };
 
   return async (ws) => {
-    const section = loaded.sections.find((candidate) => holdsIn(candidate, ws, holds));
-    onClaim(section ?? null);
-    if (!section) return null;
+    const asked = askSections(loaded.sections, ws, holds);
+    const section = asked.claiming;
+    onClaim(section, asked.notApplicable);
+    const explained = explainedSet(section, asked);
+    const nothingOffered = () => (onUnclaimed === 'no_match' ? { ...explained, mode: 'first', choices: [] } : null);
+    if (!section) return nothingOffered();
 
     const missing = Object.entries(section.needs).filter(([key]) => !isPresent(ws, key));
     if (missing.length > 0) {
-      return { name: section.name, mode: 'all', choices: missing.map(([key, producer]) => gatherChoice(key, producer, registry.producers[producer], deps)) };
+      return { ...explained, mode: 'all', choices: missing.map(([key, producer]) => gatherChoice(key, producer, registry.producers[producer], deps)) };
     }
     // A gather-only section claims the working set only while it is gathering.
-    if (section.rules.length === 0) return null;
+    if (section.rules.length === 0) return nothingOffered();
     return {
-      name: section.name,
+      ...explained,
       mode: section.hitPolicy.toLowerCase(),
       choices: section.rules.map((rule) => ({
         name: rule.id,
@@ -102,6 +113,35 @@ export function rulebookProvider(loaded, registry, deps = {}, { aroundRuleAction
     };
   };
 }
+
+// Each section in order until one claims: its scope first (`applies`), then its question (`when`), so a question out
+// of scope isn't asked. Each section before the claiming one was out of scope or answered no.
+function askSections(sections, ws, holds) {
+  const notApplicable = [];
+  const whenFalse = [];
+  for (const section of sections) {
+    if (!inScope(section, ws, holds)) {
+      notApplicable.push(section);
+    } else if (holdsIn(section, ws, holds)) {
+      return { claiming: section, notApplicable, whenFalse };
+    } else {
+      whenFalse.push(section);
+    }
+  }
+  return { claiming: null, notApplicable, whenFalse };
+}
+
+// The set's name, its section's `why`, and the sections passed over: those out of scope by name, only when there is
+// one (a rulebook without `applies` gives the entries it gave before), and those asked, each with its `why`. A stored
+// trace can then be read without the files it ran under. `no section` names an iteration none claimed.
+const explainedSet = (section, { notApplicable, whenFalse }) => ({
+  name: section?.name ?? 'no section',
+  ...(section !== null && section.why !== null && { why: section.why }),
+  detail: {
+    ...(notApplicable.length > 0 && { notApplicable: notApplicable.map(({ name }) => name) }),
+    whenFalse: whenFalse.map(({ name, why }) => ({ section: name, ...(why !== null && { why }) })),
+  },
+});
 
 const selectedBinding = (match) => (match.data?.selected ? { [match.data.selected.name]: match.data.selected.item } : {});
 
@@ -194,6 +234,16 @@ function guardHolds(action, guard, ws, env) {
 function assertGuardStillHolds(action, guard, ws, env) {
   if (!guardHolds(action, guard, ws, env)) {
     throw new Error(`action "${action}" guard no longer holds; an earlier action in this iteration changed ws`);
+  }
+}
+
+// A section without `applies` applies everywhere.
+function inScope(section, ws, holds) {
+  if (section.applies === null) return true;
+  try {
+    return holds(section.applies, { ws }, undefined, 'applies');
+  } catch (error) {
+    throw new Error(`section "${section.name}" applies failed: ${error.message}`, { cause: error });
   }
 }
 

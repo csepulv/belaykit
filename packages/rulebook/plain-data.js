@@ -80,7 +80,8 @@ function childrenOf(value, path) {
   return Object.keys(value).map((key) => [value[key], `${path}${keyText(value, key)}`]);
 }
 
-const keyText = (value, key) => {
+// A key as a path writes it after its container: `.notes`, `[1]`, `["site-note"]`.
+export const keyText = (value, key) => {
   if (Array.isArray(value) && /^\d+$/.test(key)) return `[${key}]`;
   return /^[A-Za-z_$][\w$]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
 };

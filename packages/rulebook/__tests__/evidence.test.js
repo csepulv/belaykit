@@ -158,9 +158,9 @@ describe('a decision returns copies', () => {
   // in a key an action writes and no expression names.
   // A copy would drop the class, its private fields and its getters, so the value is refused rather than changed.
   test.each([
-    ['itself', (memo) => memo, 'memo is an instance of Memo'],
-    ['inside a list', (memo) => ({ notes: ['plain', memo] }), 'memo.notes[1] is an instance of Memo'],
-    ['inside a Map', (memo) => new Map([['latest', memo]]), 'memo.get("latest") is an instance of Memo'],
+    ['itself', (memo) => memo, 'ws.memo is an instance of Memo'],
+    ['inside a list', (memo) => ({ notes: ['plain', memo] }), 'ws.memo.notes[1] is an instance of Memo'],
+    ['inside a Map', (memo) => new Map([['latest', memo]]), 'ws.memo.get("latest") is an instance of Memo'],
   ])('a class instance, %s, fails the decision, naming where it is', async (_label, wrap, where) => {
     class Memo {
       #secret = 'kept inside';
@@ -176,16 +176,24 @@ describe('a decision returns copies', () => {
 
   // What the walk reads is what structuredClone reads: enumerable own keys, getters called, a list's extra keys.
   test.each([
-    ['behind a getter', () => ({ get latest() { return new Note(); } }), 'memo.latest is an instance of Note; a copy would drop its class, private fields and getters'],
-    ['as a list\'s extra key', () => Object.assign(['plain'], { extra: new Note() }), 'memo.extra is an instance of Note; a copy would drop its class, private fields and getters'],
-    ['in a Set', () => new Set([new Note()]), 'memo (a Set item) is an instance of Note; a copy would drop its class, private fields and getters'],
-    ['as a Map key', () => new Map([[new Note(), 1]]), 'memo (a Map key) is an instance of Note; a copy would drop its class, private fields and getters'],
-    ['a Buffer, which would come back as a Uint8Array', () => Buffer.from('a'), 'memo is an instance of Buffer; a copy would drop its class, private fields and getters'],
-    ['a CEL uint', () => evaluate('1u'), 'memo is an instance of UnsignedInt; a CEL uint; store a number or a BigInt'],
+    ['behind a getter', () => ({ get latest() { return new Note(); } }), 'ws.memo.latest is an instance of Note; a copy would drop its class, private fields and getters'],
+    ['as a list\'s extra key', () => Object.assign(['plain'], { extra: new Note() }), 'ws.memo.extra is an instance of Note; a copy would drop its class, private fields and getters'],
+    ['in a Set', () => new Set([new Note()]), 'ws.memo (a Set item) is an instance of Note; a copy would drop its class, private fields and getters'],
+    ['as a Map key', () => new Map([[new Note(), 1]]), 'ws.memo (a Map key) is an instance of Note; a copy would drop its class, private fields and getters'],
+    ['a Buffer, which would come back as a Uint8Array', () => Buffer.from('a'), 'ws.memo is an instance of Buffer; a copy would drop its class, private fields and getters'],
+    ['a CEL uint', () => evaluate('1u'), 'ws.memo is an instance of UnsignedInt; a CEL uint; store a number or a BigInt'],
   ])('a value is refused %s', async (_label, make, reason) => {
     const decision = await decideWithMemo(make());
     expect(decision.status).toBe('failed');
     expect(decision.error).toBe(`decide: evidence "memo" can't be copied (${reason})`);
+  });
+
+  // The path starts at ws, as a CEL message's does, so both name a value the same way.
+  test('a key that isn\'t a plain name is quoted in the path', async () => {
+    const settle = registry.actions.settle;
+    const withNote = { ...registry, actions: { ...registry.actions, settle: { ...settle, writes: ['routing', 'site-note'], run: async (ws, context) => { await settle.run(ws, context); ws['site-note'] = new Note(); } } } };
+    const decision = await Rulebook.fromText(TRIAGE({ evidence: '["site-note"]' }), withNote).decide({ item: 'x' });
+    expect(decision.error).toBe('decide: evidence "site-note" can\'t be copied (ws["site-note"] is an instance of Note; a copy would drop its class, private fields and getters)');
   });
 
   test('a key a copy skips (not enumerable) isn\'t refused', async () => {
@@ -199,7 +207,7 @@ describe('a decision returns copies', () => {
     const deep = (bottom) => Array.from({ length: 10_000 }).reduce((inner) => ({ next: inner }), bottom);
     const withNote = await decideWithMemo(deep(new Note()));
     expect(withNote.status).toBe('failed');
-    expect(withNote.error).toMatch(/^decide: evidence "memo" can't be copied \(memo(\.next)+ is an instance of Note; /);
+    expect(withNote.error).toMatch(/^decide: evidence "memo" can't be copied \(ws\.memo(\.next)+ is an instance of Note; /);
     expect(['completed', 'failed']).toContain((await decideWithMemo(deep(null))).status);
   });
 
@@ -255,16 +263,16 @@ describe('a decision returns copies', () => {
 describe('onCopyLoss', () => {
   const tag = Symbol('tag');
   const LOSSES = [
-    ['a symbol key', () => ({ text: 'held', [tag]: 'x' }), { text: 'held' }, 'memo has a symbol key, Symbol(tag)'],
-    ['a list\'s symbol key, inside an object', () => ({ notes: Object.assign(['plain'], { [tag]: 'x' }) }), { notes: ['plain'] }, 'memo.notes has a symbol key, Symbol(tag)'],
-    ['a key that isn\'t enumerable', () => Object.defineProperty({ text: 'held' }, 'hidden', { value: 1, enumerable: false }), { text: 'held' }, 'memo has a key that isn\'t enumerable, "hidden"'],
-    ['a Map\'s own key', () => Object.assign(new Map([['k', 1]]), { extra: 'e' }), new Map([['k', 1]]), 'memo is a Map with a key of its own, "extra"'],
-    ['a Map\'s own constructor key', () => Object.assign(new Map(), { constructor: 'e' }), new Map(), 'memo is a Map with a key of its own, "constructor"'],
-    ['a Date\'s own key', () => Object.assign(new Date(0), { extra: 'e' }), new Date(0), 'memo is a Date with a key of its own, "extra"'],
-    ['an ArrayBuffer\'s own key', () => Object.assign(new ArrayBuffer(1), { extra: 'e' }), new ArrayBuffer(1), 'memo is an ArrayBuffer with a key of its own, "extra"'],
-    ['a typed array\'s own key', () => Object.assign(new Uint8Array([1]), { extra: 'e' }), new Uint8Array([1]), 'memo is a Uint8Array with a key of its own, "extra"'],
-    ['a typed array\'s own key that reads like an item', () => Object.assign(new Uint8Array([1]), { '01': 'e' }), new Uint8Array([1]), 'memo is a Uint8Array with a key of its own, "01"'],
-    ['a DataView\'s own key that reads like an item', () => Object.assign(new DataView(new ArrayBuffer(1)), { 0: 'e' }), new DataView(new ArrayBuffer(1)), 'memo is a DataView with a key of its own, "0"'],
+    ['a symbol key', () => ({ text: 'held', [tag]: 'x' }), { text: 'held' }, 'ws.memo has a symbol key, Symbol(tag)'],
+    ['a list\'s symbol key, inside an object', () => ({ notes: Object.assign(['plain'], { [tag]: 'x' }) }), { notes: ['plain'] }, 'ws.memo.notes has a symbol key, Symbol(tag)'],
+    ['a key that isn\'t enumerable', () => Object.defineProperty({ text: 'held' }, 'hidden', { value: 1, enumerable: false }), { text: 'held' }, 'ws.memo has a key that isn\'t enumerable, "hidden"'],
+    ['a Map\'s own key', () => Object.assign(new Map([['k', 1]]), { extra: 'e' }), new Map([['k', 1]]), 'ws.memo is a Map with a key of its own, "extra"'],
+    ['a Map\'s own constructor key', () => Object.assign(new Map(), { constructor: 'e' }), new Map(), 'ws.memo is a Map with a key of its own, "constructor"'],
+    ['a Date\'s own key', () => Object.assign(new Date(0), { extra: 'e' }), new Date(0), 'ws.memo is a Date with a key of its own, "extra"'],
+    ['an ArrayBuffer\'s own key', () => Object.assign(new ArrayBuffer(1), { extra: 'e' }), new ArrayBuffer(1), 'ws.memo is an ArrayBuffer with a key of its own, "extra"'],
+    ['a typed array\'s own key', () => Object.assign(new Uint8Array([1]), { extra: 'e' }), new Uint8Array([1]), 'ws.memo is a Uint8Array with a key of its own, "extra"'],
+    ['a typed array\'s own key that reads like an item', () => Object.assign(new Uint8Array([1]), { '01': 'e' }), new Uint8Array([1]), 'ws.memo is a Uint8Array with a key of its own, "01"'],
+    ['a DataView\'s own key that reads like an item', () => Object.assign(new DataView(new ArrayBuffer(1)), { 0: 'e' }), new DataView(new ArrayBuffer(1)), 'ws.memo is a DataView with a key of its own, "0"'],
   ];
 
   test.each(LOSSES)('by default (drop), %s is left out of the copy', async (_label, make, copied) => {
@@ -289,7 +297,7 @@ describe('onCopyLoss', () => {
     expect(dropped.evidence.memo.pattern.lastIndex).toBe(0);
     const failed = await decideWithMemo({ pattern }, { onCopyLoss: 'fail' });
     expect(failed.status).toBe('failed');
-    expect(failed.error).toBe('decide: evidence "memo" can\'t be copied (memo.pattern is a RegExp whose lastIndex is 5, which a copy resets to 0)');
+    expect(failed.error).toBe('decide: evidence "memo" can\'t be copied (ws.memo.pattern is a RegExp whose lastIndex is 5, which a copy resets to 0)');
   });
 
   test('a value whose keys change between reads is still named by the key found', async () => {
@@ -297,7 +305,7 @@ describe('onCopyLoss', () => {
     const shifting = new Proxy({}, { ownKeys: (target) => (reads++ === 0 ? ['hidden'] : Reflect.ownKeys(target)) });
     const decision = await decideWithMemo(shifting, { onCopyLoss: 'fail' });
     expect(decision.status).toBe('failed');
-    expect(decision.error).toBe('decide: evidence "memo" can\'t be copied (memo has a key that isn\'t enumerable, "hidden", which a copy leaves out)');
+    expect(decision.error).toBe('decide: evidence "memo" can\'t be copied (ws.memo has a key that isn\'t enumerable, "hidden", which a copy leaves out)');
   });
 
   test('with fail, what a copy keeps passes: plain data, a list\'s extra string key, a RegExp\'s lastIndex key, a getter', async () => {
@@ -310,21 +318,21 @@ describe('onCopyLoss', () => {
   test.each(['drop', 'fail'])('a class instance fails the decision with %s', async (onCopyLoss) => {
     const decision = await decideWithMemo({ latest: new Note() }, { onCopyLoss });
     expect(decision.status).toBe('failed');
-    expect(decision.error).toBe('decide: evidence "memo" can\'t be copied (memo.latest is an instance of Note; a copy would drop its class, private fields and getters)');
+    expect(decision.error).toBe('decide: evidence "memo" can\'t be copied (ws.memo.latest is an instance of Note; a copy would drop its class, private fields and getters)');
   });
 
   test('with fail, an output that would lose a key fails the decision too', async () => {
     const withSymbol = { ...registry, actions: { ...registry.actions, settle: { ...registry.actions.settle, run: async (ws) => { ws.routing = { route: 'hold', [tag]: 'x' }; } } } };
     const decision = await Rulebook.fromText(TRIAGE(), withSymbol).decide({ item: 'x' }, { onCopyLoss: 'fail' });
     expect(decision.status).toBe('failed');
-    expect(decision.error).toBe('decide: output "routing" can\'t be copied (routing has a symbol key, Symbol(tag), which a copy leaves out)');
+    expect(decision.error).toBe('decide: output "routing" can\'t be copied (ws.routing has a symbol key, Symbol(tag), which a copy leaves out)');
   });
 
   test('with fail, a value nested however deep, or a Proxy whose keys throw, resolves, never rejects', async () => {
     const deep = Array.from({ length: 10_000 }).reduce((inner) => ({ next: inner }), { [tag]: 'x' });
     const deepDecision = await decideWithMemo(deep, { onCopyLoss: 'fail' });
     expect(deepDecision.status).toBe('failed');
-    expect(deepDecision.error).toMatch(/^decide: evidence "memo" can't be copied \(memo(\.next)+ has a symbol key, Symbol\(tag\), which a copy leaves out\)$/);
+    expect(deepDecision.error).toMatch(/^decide: evidence "memo" can't be copied \(ws\.memo(\.next)+ has a symbol key, Symbol\(tag\), which a copy leaves out\)$/);
     const proxy = new Proxy({}, { ownKeys() { throw new Error('keys blew up'); } });
     const proxyDecision = await decideWithMemo(proxy, { onCopyLoss: 'fail' });
     expect(proxyDecision.status).toBe('failed');
